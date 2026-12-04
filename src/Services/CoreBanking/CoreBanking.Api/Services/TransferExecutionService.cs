@@ -3,6 +3,7 @@ using CoreBanking.Api.Data;
 using CoreBanking.Api.Domain;
 using Microsoft.Data.SqlClient;
 using Microsoft.EntityFrameworkCore;
+using Microsoft.Extensions.Options;
 
 namespace CoreBanking.Api.Services;
 
@@ -18,15 +19,18 @@ public enum ExecutionOutcomeKind
 public sealed record ExecutionOutcome(ExecutionOutcomeKind Kind, ExecutionResponse? Response = null);
 
 /// <summary>
-/// Executes debits using the two-transaction protocol (architecture ï¿½7.1).
+/// Executes debits using the two-transaction protocol (architecture §7.1).
 /// Transaction 1 records InProgress BEFORE any ledger effect; Transaction 2 debits.
 /// </summary>
 public sealed class TransferExecutionService(
     CoreBankingDbContext db,
+    IOptions<FailureInjectionOptions> failureOptions,
     ILogger<TransferExecutionService> logger)
 {
     private const int UniqueIndexViolation = 2601;
     private const int UniqueConstraintViolation = 2627;
+
+    private FailureInjectionOptions FailureInjection => failureOptions.Value;
 
     public async Task<ExecutionOutcome> ExecuteAsync(ExecuteTransferRequest request, CancellationToken cancellationToken)
     {
@@ -66,6 +70,18 @@ public sealed class TransferExecutionService(
         }
 
         logger.LogInformation("Execution {ExecutionKey} registered as InProgress", request.ExecutionKey);
+
+        // FAILURE INJECTION (.99): slow core. Keep going even if the caller gives up,
+        // exactly like a real core banking system that doesn't know the client timed out.
+        if (FailureInjection.ForcesSlowExecution(request.Amount))
+        {
+            var delay = TimeSpan.FromSeconds(FailureInjection.SlowExecutionDelaySeconds);
+            logger.LogWarning("FAILURE INJECTION: delaying execution {ExecutionKey} by {Delay}",
+                request.ExecutionKey, delay);
+            await Task.Delay(delay, CancellationToken.None);
+            return await ExecuteDebitAsync(request.ExecutionKey, CancellationToken.None);
+        }
+
         return await ExecuteDebitAsync(request.ExecutionKey, cancellationToken);
     }
 
@@ -131,7 +147,6 @@ public sealed class TransferExecutionService(
 
             if (row.Status != nameof(CoreTransactionStatus.InProgress))
             {
-                // Someone else finalized it while we waited for the lock: report their result.
                 await transaction.RollbackAsync(cancellationToken);
                 return await CurrentOutcomeAsync(executionKey, cancellationToken);
             }
@@ -145,8 +160,13 @@ public sealed class TransferExecutionService(
                 return Expired(executionKey);
             }
 
+            // FAILURE INJECTION (.98): force a business decline without touching the balance.
+            var forcedDecline = FailureInjection.ForcesDecline(row.Amount);
+            if (forcedDecline)
+                logger.LogWarning("FAILURE INJECTION: forcing InsufficientFunds for {ExecutionKey}", executionKey);
+
             // 3. Atomic conditional debit: balance check and debit in ONE statement.
-            var debited = await db.Database.ExecuteSqlAsync($"""
+            var debited = forcedDecline ? 0 : await db.Database.ExecuteSqlAsync($"""
                 UPDATE Accounts
                 SET Balance = Balance - {row.Amount}
                 WHERE Id = {row.AccountId} AND Status = 'Active' AND Balance >= {row.Amount}
@@ -155,11 +175,18 @@ public sealed class TransferExecutionService(
             string? declineReason = null;
             if (debited == 0)
             {
-                var accountStatus = await db.Accounts
-                    .Where(a => a.Id == row.AccountId)
-                    .Select(a => a.Status)
-                    .SingleAsync(cancellationToken);
-                declineReason = accountStatus == AccountStatus.Closed ? "AccountClosed" : "InsufficientFunds";
+                if (forcedDecline)
+                {
+                    declineReason = "InsufficientFunds";
+                }
+                else
+                {
+                    var accountStatus = await db.Accounts
+                        .Where(a => a.Id == row.AccountId)
+                        .Select(a => a.Status)
+                        .SingleAsync(cancellationToken);
+                    declineReason = accountStatus == AccountStatus.Closed ? "AccountClosed" : "InsufficientFunds";
+                }
             }
 
             var finalStatus = debited == 1
@@ -177,7 +204,6 @@ public sealed class TransferExecutionService(
 
             if (finalized == 0)
             {
-                // Deadline passed during the debit: undo it. Nothing commits after NotAfter.
                 await transaction.RollbackAsync(cancellationToken);
             }
             else
@@ -195,7 +221,7 @@ public sealed class TransferExecutionService(
         return Expired(executionKey);
     }
 
-        /// <summary>
+    /// <summary>
     /// Reconciliation lookup. Expires a dead InProgress row on read (safe: Transaction 2
     /// never commits after NotAfter, and holds UPDLOCK while running).
     /// </summary>

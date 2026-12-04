@@ -16,6 +16,8 @@ builder.Services.AddDbContext<CoreBankingDbContext>(options =>
     options.UseSqlServer(connectionString));
 
 builder.Services.AddScoped<TransferExecutionService>();
+builder.Services.Configure<FailureInjectionOptions>(
+    builder.Configuration.GetSection(FailureInjectionOptions.SectionName));
 
 // API contract: enums travel as strings ("Active"), never as numbers (1)
 builder.Services.ConfigureHttpJsonOptions(options =>
