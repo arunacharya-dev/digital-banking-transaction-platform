@@ -1,0 +1,7 @@
+<Solution>
+  <Folder Name="/src/" />
+  <Folder Name="/src/Services/" />
+  <Folder Name="/src/Services/CoreBanking/">
+    <Project Path="src/Services/CoreBanking/CoreBanking.Api/CoreBanking.Api.csproj" />
+  </Folder>
+</Solution>
