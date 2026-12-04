@@ -1,0 +1,7 @@
+@host = http://localhost:5290
+
+### Liveness check
+GET {{host}}/health/live
+
+### OpenAPI document
+GET {{host}}/openapi/v1.json
