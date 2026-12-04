@@ -1,6 +1,17 @@
+using CoreBanking.Api.Data;
+using Microsoft.EntityFrameworkCore;
+
 var builder = WebApplication.CreateBuilder(args);
 
 // ---- 1. Register services (dependency injection container) ----
+var connectionString = builder.Configuration.GetConnectionString("CoreBankingDb")
+    ?? throw new InvalidOperationException(
+        "Connection string 'CoreBankingDb' is not configured. " +
+        "Locally: dotnet user-secrets set \"ConnectionStrings:CoreBankingDb\" \"...\"");
+
+builder.Services.AddDbContext<CoreBankingDbContext>(options =>
+    options.UseSqlServer(connectionString));
+
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
 
