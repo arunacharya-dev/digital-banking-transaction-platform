@@ -1,4 +1,6 @@
+using System.Text.Json.Serialization;
 using CoreBanking.Api.Data;
+using CoreBanking.Api.Endpoints;
 using Microsoft.EntityFrameworkCore;
 
 var builder = WebApplication.CreateBuilder(args);
@@ -11,6 +13,10 @@ var connectionString = builder.Configuration.GetConnectionString("CoreBankingDb"
 
 builder.Services.AddDbContext<CoreBankingDbContext>(options =>
     options.UseSqlServer(connectionString));
+
+// API contract: enums travel as strings ("Active"), never as numbers (1)
+builder.Services.ConfigureHttpJsonOptions(options =>
+    options.SerializerOptions.Converters.Add(new JsonStringEnumConverter()));
 
 builder.Services.AddOpenApi();
 builder.Services.AddHealthChecks();
@@ -29,7 +35,7 @@ if (app.Environment.IsDevelopment())
     app.MapOpenApi();
 }
 
-// Liveness: "is the process running?" (Kubernetes uses this on Day 14)
 app.MapHealthChecks("/health/live");
+app.MapAccountEndpoints();
 
 app.Run();

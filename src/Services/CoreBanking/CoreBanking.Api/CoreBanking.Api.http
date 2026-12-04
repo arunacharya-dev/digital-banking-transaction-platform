@@ -1,7 +1,21 @@
 @host = http://localhost:5290
+@priya = 11111111-1111-1111-1111-111111111111
+@rahul = 22222222-2222-2222-2222-222222222222
 
 ### Liveness check
 GET {{host}}/health/live
 
 ### OpenAPI document
 GET {{host}}/openapi/v1.json
+
+### Priya's accounts (2 Active)
+GET {{host}}/internal/customers/{{priya}}/accounts
+
+### Rahul's accounts (1 Active, 1 Closed)
+GET {{host}}/internal/customers/{{rahul}}/accounts
+
+### Unknown customer (expect [])
+GET {{host}}/internal/customers/99999999-9999-9999-9999-999999999999/accounts
+
+### Not a GUID (expect 404 from route constraint)
+GET {{host}}/internal/customers/abc/accounts
