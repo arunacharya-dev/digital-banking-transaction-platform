@@ -12,6 +12,10 @@ public static class TransferEndpoints
            .WithName("ExecuteTransfer")
            .WithTags("Transfers");
 
+        app.MapGet("/internal/transfers/{executionKey:guid}", GetTransferStatusAsync)
+           .WithName("GetTransferStatus")
+           .WithTags("Transfers");
+
         return app;
     }
 
@@ -41,5 +45,13 @@ public static class TransferEndpoints
                 detail: $"No account with number '{request.AccountNumber}'."),
             _ => throw new InvalidOperationException($"Unhandled outcome {outcome.Kind}")
         };
+    }
+     private static async Task<Results<Ok<ExecutionResponse>, NotFound>> GetTransferStatusAsync(
+        Guid executionKey,
+        TransferExecutionService service,
+        CancellationToken cancellationToken)
+    {
+        var response = await service.GetStatusAsync(executionKey, cancellationToken);
+        return response is null ? TypedResults.NotFound() : TypedResults.Ok(response);
     }
 }

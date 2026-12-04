@@ -18,7 +18,7 @@ public enum ExecutionOutcomeKind
 public sealed record ExecutionOutcome(ExecutionOutcomeKind Kind, ExecutionResponse? Response = null);
 
 /// <summary>
-/// Executes debits using the two-transaction protocol (architecture §7.1).
+/// Executes debits using the two-transaction protocol (architecture ï¿½7.1).
 /// Transaction 1 records InProgress BEFORE any ledger effect; Transaction 2 debits.
 /// </summary>
 public sealed class TransferExecutionService(
@@ -193,6 +193,30 @@ public sealed class TransferExecutionService(
         await MarkExpiredAsync(executionKey, cancellationToken);
         logger.LogWarning("Execution {ExecutionKey} rolled back: deadline passed during debit", executionKey);
         return Expired(executionKey);
+    }
+
+        /// <summary>
+    /// Reconciliation lookup. Expires a dead InProgress row on read (safe: Transaction 2
+    /// never commits after NotAfter, and holds UPDLOCK while running).
+    /// </summary>
+    public async Task<ExecutionResponse?> GetStatusAsync(Guid executionKey, CancellationToken cancellationToken)
+    {
+        var expired = await db.Database.ExecuteSqlAsync($"""
+            UPDATE CoreTransactions
+            SET Status = 'Expired', CompletedAt = SYSDATETIMEOFFSET()
+            WHERE ExecutionKey = {executionKey}
+              AND Status = 'InProgress'
+              AND SYSDATETIMEOFFSET() > NotAfter
+            """, cancellationToken);
+
+        if (expired == 1)
+            logger.LogWarning("Execution {ExecutionKey} expired on read (InProgress past NotAfter)", executionKey);
+
+        var record = await db.CoreTransactions
+            .AsNoTracking()
+            .SingleOrDefaultAsync(t => t.ExecutionKey == executionKey, cancellationToken);
+
+        return record is null ? null : ToResponse(record);
     }
 
     private Task<int> MarkExpiredAsync(Guid executionKey, CancellationToken cancellationToken) =>
