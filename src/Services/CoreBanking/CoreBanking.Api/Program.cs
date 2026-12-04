@@ -17,6 +17,12 @@ builder.Services.AddHealthChecks();
 
 var app = builder.Build();
 
+// ---- Development-only test data ----
+if (app.Environment.IsDevelopment())
+{
+    await DevDataSeeder.SeedAsync(app.Services);
+}
+
 // ---- 2. Configure the HTTP request pipeline ----
 if (app.Environment.IsDevelopment())
 {
